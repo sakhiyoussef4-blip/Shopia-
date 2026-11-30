@@ -22,6 +22,7 @@ export default function CheckoutForm() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [orderId, setOrderId] = useState<number | null>(null);
+  const [whatsappUrl, setWhatsappUrl] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [city, setCity] = useState("");
@@ -108,6 +109,39 @@ export default function CheckoutForm() {
         throw new Error(result.error || "Impossible de confirmer la commande.");
       }
 
+      const whatsappNumber = (
+        process.env.NEXT_PUBLIC_SHOPIA_WHATSAPP_NUMBER ?? ""
+      ).replace(/\D/g, "");
+
+      const orderLines = items.map((item) => {
+        const product = products.find((entry) => entry.id === item.id);
+        const productName = product?.name ?? `Produit #${item.id}`;
+        const lineTotal = (product?.price ?? 0) * item.quantity;
+
+        return `- ${productName} x ${item.quantity} : ${lineTotal.toLocaleString("fr-FR")} DH`;
+      });
+
+      const message = [
+        `Nouvelle commande SHOPIA SAKHI #${result.orderId}`,
+        "",
+        `Client : ${name}`,
+        `Téléphone : ${phone}`,
+        `Ville : ${city}`,
+        `Adresse : ${address}`,
+        "",
+        "Produits :",
+        ...orderLines,
+        "",
+        `Total : ${Number(result.total ?? total).toLocaleString("fr-FR")} DH`,
+        "Paiement : à la livraison",
+      ].join("\n");
+
+      if (whatsappNumber) {
+        setWhatsappUrl(
+          `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`
+        );
+      }
+
       localStorage.removeItem("shopia-cart");
       setItems([]);
       setOrderId(result.orderId);
@@ -134,6 +168,22 @@ export default function CheckoutForm() {
           <p className="mt-5 rounded-xl bg-slate-100 p-4 font-bold">
             Numéro de commande : #{orderId}
           </p>
+
+          {whatsappUrl ? (
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-5 inline-block w-full rounded-xl bg-green-600 px-7 py-3 font-bold text-white hover:bg-green-700"
+            >
+              Envoyer la commande au magasin sur WhatsApp
+            </a>
+          ) : (
+            <p className="mt-5 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+              WhatsApp n'est pas encore configuré pour cette boutique.
+            </p>
+          )}
+
           <Link
             href="/"
             className="mt-7 inline-block rounded-xl bg-indigo-600 px-7 py-3 font-bold text-white"
