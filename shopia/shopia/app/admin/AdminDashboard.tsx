@@ -13,6 +13,8 @@ type Product = {
   price: number;
   stock: number;
   image_url: string | null;
+  video_url: string | null;
+  video_type: string | null;
 };
 
 type OrderItem = {
@@ -50,6 +52,8 @@ type ProductRow = {
   price: number | string;
   stock: number | string;
   image_url: string | null;
+  video_url: string | null;
+  video_type: string | null;
 };
 
 function formatProduct(item: ProductRow): Product {
@@ -60,6 +64,8 @@ function formatProduct(item: ProductRow): Product {
     price: Number(item.price),
     stock: Number(item.stock),
     image_url: item.image_url,
+    video_url: item.video_url,
+    video_type: item.video_type,
   };
 }
 
@@ -76,6 +82,12 @@ export default function AdminDashboard() {
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [selectedImage, setSelectedImage] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState("");
+  const [videoUrl, setVideoUrl] = useState("");
+  const [selectedVideo, setSelectedVideo] = useState<File | null>(null);
+  const [existingVideoUrl, setExistingVideoUrl] = useState("");
+  const [existingVideoType, setExistingVideoType] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -88,7 +100,7 @@ export default function AdminDashboard() {
 
     const { data, error } = await client
       .from("products")
-      .select("id, name, category, price, stock, image_url")
+      .select("id, name, category, price, stock, image_url, video_url, video_type")
       .order("id", { ascending: true });
 
     if (error) {
@@ -148,12 +160,29 @@ export default function AdminDashboard() {
     });
   }, []);
 
+  useEffect(() => {
+    if (!selectedImage) {
+      setImagePreview("");
+      return;
+    }
+
+    const preview = URL.createObjectURL(selectedImage);
+    setImagePreview(preview);
+
+    return () => URL.revokeObjectURL(preview);
+  }, [selectedImage]);
+
   function resetForm() {
     setName("");
     setCategory("");
     setPrice("");
     setStock("");
     setImageUrl("");
+    setSelectedImage(null);
+    setVideoUrl("");
+    setSelectedVideo(null);
+    setExistingVideoUrl("");
+    setExistingVideoType("");
     setEditingId(null);
   }
 
@@ -182,21 +211,105 @@ export default function AdminDashboard() {
     const supabase = createClient();
     setSaving(true);
 
-    const productData = {
-      name: name.trim(),
-      category: category.trim(),
-      price: numericPrice,
-      stock: numericStock,
-      image_url: imageUrl.trim() || null,
-    };
+    let finalImageUrl = imageUrl.trim() || null;
+    let finalVideoUrl: string | null = existingVideoUrl || null;
+    let finalVideoType: string | null = existingVideoType || null;
 
     try {
+      if (selectedImage) {
+        const extension =
+          selectedImage.type === "image/png"
+            ? "png"
+            : selectedImage.type === "image/webp"
+              ? "webp"
+              : "jpg";
+
+        const filePath = `products/${crypto.randomUUID()}.${extension}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from("shopia-products")
+          .upload(filePath, selectedImage, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: selectedImage.type,
+          });
+
+        if (uploadError) throw uploadError;
+
+        const { data: publicUrlData } = supabase.storage
+          .from("shopia-products")
+          .getPublicUrl(filePath);
+
+        finalImageUrl = publicUrlData.publicUrl;
+      }
+
+      if (selectedVideo) {
+        if (selectedVideo.type !== "video/mp4") {
+          throw new Error("Format accepté : MP4 uniquement.");
+        }
+        if (selectedVideo.size > 50 * 1024 * 1024) {
+          throw new Error("La vidéo ne doit pas dépasser 50 Mo.");
+        }
+
+        const videoPath = `videos/${crypto.randomUUID()}.mp4`;
+
+        const { error: videoUploadError } = await supabase.storage
+          .from("shopia-videos")
+          .upload(videoPath, selectedVideo, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: "video/mp4",
+          });
+
+        if (videoUploadError) throw videoUploadError;
+
+        const { data: videoPublicUrl } = supabase.storage
+          .from("shopia-videos")
+          .getPublicUrl(videoPath);
+
+        finalVideoUrl = videoPublicUrl.publicUrl;
+        finalVideoType = "mp4";
+      } else if (videoUrl.trim()) {
+        let parsedVideoUrl: URL;
+
+        try {
+          parsedVideoUrl = new URL(videoUrl.trim());
+        } catch {
+          throw new Error("Veuillez saisir un lien YouTube valide.");
+        }
+
+        const host = parsedVideoUrl.hostname.toLowerCase();
+
+        if (![
+          "youtube.com",
+          "www.youtube.com",
+          "m.youtube.com",
+          "youtu.be",
+          "www.youtu.be"
+        ].includes(host)) {
+          throw new Error("Le lien doit provenir de YouTube.");
+        }
+
+        finalVideoUrl = parsedVideoUrl.toString();
+        finalVideoType = "youtube";
+      }
+
+      const productData = {
+        name: name.trim(),
+        category: category.trim(),
+        price: numericPrice,
+        stock: numericStock,
+        image_url: finalImageUrl,
+        video_url: finalVideoUrl,
+        video_type: finalVideoType,
+      };
+
       if (editingId !== null) {
         const { data, error } = await supabase
           .from("products")
           .update(productData)
           .eq("id", editingId)
-          .select("id, name, category, price, stock, image_url")
+          .select("id, name, category, price, stock, image_url, video_url, video_type")
           .single();
 
         if (error) throw error;
@@ -214,7 +327,7 @@ export default function AdminDashboard() {
         const { data, error } = await supabase
           .from("products")
           .insert(productData)
-          .select("id, name, category, price, stock, image_url")
+          .select("id, name, category, price, stock, image_url, video_url, video_type")
           .single();
 
         if (error) throw error;
@@ -246,6 +359,11 @@ export default function AdminDashboard() {
     setPrice(String(product.price));
     setStock(String(product.stock));
     setImageUrl(product.image_url ?? "");
+    setSelectedImage(null);
+    setVideoUrl(product.video_type === "youtube" ? product.video_url ?? "" : "");
+    setSelectedVideo(null);
+    setExistingVideoUrl(product.video_type === "mp4" ? product.video_url ?? "" : "");
+    setExistingVideoType(product.video_type === "mp4" ? "mp4" : "");
     setMessage("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -505,6 +623,53 @@ export default function AdminDashboard() {
               className="rounded-lg border p-3"
             />
 
+            <div className="sm:col-span-2">
+              <label className="mb-2 block font-semibold">
+                Choisir une photo depuis votre appareil
+              </label>
+              <input
+                id="shopia-image-upload"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  if (!file) {
+                    setSelectedImage(null);
+                    return;
+                  }
+                  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+                    setMessage("Format accepté : JPG, PNG ou WEBP.");
+                    e.target.value = "";
+                    return;
+                  }
+                  if (file.size > 5 * 1024 * 1024) {
+                    setMessage("La photo ne doit pas dépasser 5 Mo.");
+                    e.target.value = "";
+                    return;
+                  }
+                  setMessage("");
+                  setSelectedImage(file);
+                }}
+                className="hidden"
+              />
+              <label
+                htmlFor="shopia-image-upload"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+              >
+                📷 اختيار صورة من الجهاز
+              </label>
+              <p className="mt-2 text-sm text-gray-500">
+                JPG, PNG ou WEBP — maximum 5 Mo
+              </p>
+              {(imagePreview || imageUrl) && (
+                <img
+                  src={imagePreview || imageUrl}
+                  alt="Aperçu du produit"
+                  className="mt-3 h-40 w-40 rounded-xl border object-cover"
+                />
+              )}
+            </div>
+
             <input
               type="url"
               value={imageUrl}
@@ -512,6 +677,76 @@ export default function AdminDashboard() {
               placeholder="Lien de l'image du produit"
               className="rounded-lg border p-3 sm:col-span-2"
             />
+
+            <div className="sm:col-span-2 rounded-xl border border-gray-200 p-4">
+              <h4 className="mb-3 font-semibold">Vidéo du produit (facultatif)</h4>
+
+              <label className="mb-2 block font-medium">
+                Télécharger une vidéo MP4
+              </label>
+              <input
+                type="file"
+                accept="video/mp4"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  if (!file) {
+                    setSelectedVideo(null);
+                    return;
+                  }
+                  if (file.type !== "video/mp4") {
+                    setMessage("Format accepté : MP4 uniquement.");
+                    e.target.value = "";
+                    return;
+                  }
+                  if (file.size > 50 * 1024 * 1024) {
+                    setMessage("La vidéo ne doit pas dépasser 50 Mo.");
+                    e.target.value = "";
+                    return;
+                  }
+                  setMessage("");
+                  setSelectedVideo(file);
+                }}
+                className="w-full rounded-lg border p-3"
+              />
+              <p className="mt-1 text-sm text-gray-500">
+                MP4 — maximum 50 Mo
+              </p>
+
+              <label className="mb-2 mt-4 block font-medium">
+                Ou ajouter un lien YouTube
+              </label>
+              <input
+                type="url"
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=..."
+                className="w-full rounded-lg border p-3"
+              />
+
+              {existingVideoUrl && (
+                <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+                  <span className="text-green-700">
+                    Une vidéo MP4 est déjà enregistrée.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExistingVideoUrl("");
+                      setExistingVideoType("");
+                    }}
+                    className="font-semibold text-red-600 hover:underline"
+                  >
+                    Retirer la vidéo actuelle
+                  </button>
+                </div>
+              )}
+
+              {selectedVideo && (
+                <p className="mt-2 text-sm text-indigo-600">
+                  Vidéo sélectionnée : {selectedVideo.name}
+                </p>
+              )}
+            </div>
 
             <button
               type="submit"
